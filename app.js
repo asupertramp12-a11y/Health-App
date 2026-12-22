@@ -333,9 +333,11 @@
     var weeks = +e.weeksAllowed || 20, given = parseD(e.finalDue);
     var computed = !given || given.d <= start.d;   // unusable due date: fall back to request + 20 weeks
     var dueD = computed ? new Date(start.d.getTime() + weeks * 7 * DAY) : given.d;
-    var overdue = TODAY > dueD;
-    return { e: e, startD: start.d, dueD: dueD, computed: computed, overdue: overdue, weeks: weeks,
-      daysOver: dayDiff(dueD, TODAY), daysLeft: dayDiff(TODAY, dueD), weeksSince: Math.floor(dayDiff(start.d, TODAY) / 7), issues: clockIssues(e) };
+    // Once the final plan is issued the clock stops on that date.
+    var iss = parseD(e.finalIssued), issued = !!iss, now = issued ? iss.d : TODAY;
+    var overdue = now > dueD;
+    return { e: e, startD: start.d, dueD: dueD, computed: computed, overdue: overdue, weeks: weeks, issued: issued, now: now,
+      daysOver: dayDiff(dueD, now), daysLeft: dayDiff(now, dueD), weeksSince: Math.floor(dayDiff(start.d, now) / 7), issues: clockIssues(e) };
   }
   function caseHolder() {
     var cur = arr(D.ehcna && D.ehcna.officers).filter(function (o) { return !o.to && o.name && o.name !== 'Not yet named'; }).pop();
@@ -383,6 +385,8 @@
     return '<a href="' + esc(u) + '" target="_blank" rel="noopener noreferrer">' + esc(text) + ' <span class="tiny">Open</span></a>';
   }
   function clockActHTML(m) {
+    if (m.issued) return '<div class="clock-act"><p style="margin:0 0 10px"><b>Final EHC plan issued ' + esc(fmt(isoDate(m.now), true)) + '.</b> Nothing to chase.' +
+      (D.ehcna && D.ehcna.expectedOutcome ? ' ' + esc(D.ehcna.expectedOutcome) : '') + '</p></div>';
     if (!m.overdue) return '';
     var h = caseHolder(), ref = esc((D.meta && D.meta.laReference) || '');
     var cs = chaseState(h), subj = cs && cs.c.subject ? '“' + esc(cs.c.subject) + '”' : 'Your email';
@@ -411,16 +415,18 @@
     opts = opts || {};
     var m = clockModel(); if (!m) return '';
     var e = m.e, startD = m.startD, dueD = m.dueD, overdue = m.overdue;
-    var end = overdue ? TODAY : dueD;
+    var NOW = m.now, end = overdue ? NOW : dueD;
     var span = Math.max(1, end - startD);
     var allowedPct = Math.min(100, ((dueD - startD) / span) * 100);
     var overPct = overdue ? 100 - allowedPct : 0;
-    var todayPct = Math.min(100, Math.max(0, ((TODAY - startD) / span) * 100));
+    var todayPct = Math.min(100, Math.max(0, ((NOW - startD) / span) * 100));
     var decision = parseD(e.decisionToAssess);
     var decisionPct = decision && decision.d >= startD ? Math.min(100, ((decision.d - startD) / span) * 100) : null;
     var daysOver = m.daysOver;
 
-    var big = overdue
+    var big = m.issued
+      ? (overdue ? daysOver + '<small>days late. Final plan issued ' + esc(fmt(isoDate(NOW), true)) + '</small>' : '✓<small>Final plan issued ' + esc(fmt(isoDate(NOW), true)) + '</small>')
+      : overdue
       ? daysOver + '<small>' + (daysOver === 1 ? 'day' : 'days') + ' past the statutory date</small>'
       : m.daysLeft + '<small>days until the statutory date</small>';
 
@@ -431,7 +437,7 @@
       (decisionPct !== null ? '<span class="track-mark" style="left:' + decisionPct.toFixed(2) + '%"></span><span class="track-label mid" style="left:' + decisionPct.toFixed(2) + '%"><b>Decision</b> ' + esc(shortD(decision.d)) + '</span>' : '') +
       '<span class="track-mark" style="left:' + allowedPct.toFixed(2) + '%"></span>' +
       '<span class="track-label' + (overdue ? '' : ' end') + '" style="left:' + allowedPct.toFixed(2) + '%"><b>Due</b> ' + esc(shortD(dueD)) + (m.computed ? ' (20 wks)' : '') + '</span>' +
-      (overdue ? '<span class="track-mark today" style="left:calc(' + todayPct.toFixed(2) + '% - 4px)"></span><span class="track-label end today" style="left:' + todayPct.toFixed(2) + '%"><b>Today</b></span>' : '');
+      (overdue ? '<span class="track-mark today" style="left:calc(' + todayPct.toFixed(2) + '% - 4px)"></span><span class="track-label end today" style="left:' + todayPct.toFixed(2) + '%"><b>' + (m.issued ? 'Issued' : 'Today') + '</b></span>' : '');
 
     var warn = m.issues.length ? '<p class="clock-warn" role="note"><b>These dates don’t add up:</b> ' + esc(m.issues.join('; ')) + '.' +
       (m.computed ? ' The clock is using ' + m.weeks + ' weeks from the request instead.' : '') +
@@ -446,7 +452,7 @@
               '<p class="clock-big">' + big + '</p>' +
             '</div>') +
         warn +
-        '<div class="track" role="img" aria-label="' + m.weeks + '-week statutory period from ' + (requestIsInferred() ? 'about ' : '') + esc(fmt(isoDate(startD), true)) + ' to ' + esc(fmt(isoDate(dueD), true)) + (overdue ? ', now ' + daysOver + ' days over' : '') + '">' +
+        '<div class="track" role="img" aria-label="' + m.weeks + '-week statutory period from ' + (requestIsInferred() ? 'about ' : '') + esc(fmt(isoDate(startD), true)) + ' to ' + esc(fmt(isoDate(dueD), true)) + (overdue ? (m.issued ? ', issued ' + daysOver + ' days late' : ', now ' + daysOver + ' days over') : '') + '">' +
           '<div class="track-bar"><span class="track-allowed" style="width:' + allowedPct.toFixed(2) + '%"></span>' +
           (overdue ? '<span class="track-over" style="width:' + overPct.toFixed(2) + '%"></span>' : '') + '</div>' +
           labels +
@@ -679,7 +685,7 @@
       var e = D.ehcna || {};
       var cm = clockModel(), start = parseD(e.requestInferred);
       var daysOver = cm ? cm.daysOver : 0;
-      var weeks = start ? Math.floor(dayDiff(start.d, TODAY) / 7) : '–';
+      var weeks = cm ? cm.weeksSince : (start ? Math.floor(dayDiff(start.d, TODAY) / 7) : '–');
       var events = allEvents().filter(function (x) { return x.domain === 'ehcp'; })
         .sort(function (a, b) { return sortKey(a.date) - sortKey(b.date); });
 
@@ -687,8 +693,8 @@
         (EDIT ? '<div class="btn-row" style="margin-bottom:12px">' + objLink('ehcna', 'Edit status and dates') + '</div>' : '') +
         '<div class="facts">' +
           '<div class="fact"><span class="k">Decision to assess</span><span class="v">' + esc(fmt(e.decisionToAssess)) + '</span></div>' +
-          '<div class="fact"><span class="k">Final EHCP ' + (daysOver > 0 ? 'was due' : 'due') + '</span><span class="v">' + esc(cm ? fmt(isoDate(cm.dueD)) : fmt(e.finalDue)) + '</span></div>' +
-          '<div class="fact alert"><span class="k">' + (daysOver > 0 ? 'Days overdue' : 'Days remaining') + '</span><span class="v">' + Math.abs(daysOver) + '</span></div>' +
+          '<div class="fact"><span class="k">Final EHCP ' + (cm && cm.issued ? 'issued' : (daysOver > 0 ? 'was due' : 'due')) + '</span><span class="v">' + esc(cm && cm.issued ? fmt(e.finalIssued) : (cm ? fmt(isoDate(cm.dueD)) : fmt(e.finalDue))) + '</span></div>' +
+          '<div class="fact' + (cm && cm.issued ? '' : ' alert') + '"><span class="k">' + (cm && cm.issued ? 'Days late when issued' : (daysOver > 0 ? 'Days overdue' : 'Days remaining')) + '</span><span class="v">' + Math.abs(daysOver) + '</span></div>' +
           '<div class="fact"><span class="k">Weeks since request' + (requestIsInferred() ? ' (approx.)' : '') + '</span><span class="v">' + weeks + ' <small>weeks · limit ' + (e.weeksAllowed || 20) + '</small></span></div>' +
         '</div>' +
         '<section class="panel section-gap"><div class="panel-head"><h2>Where the assessment is</h2>' + (EDIT ? '<a href="#/edit/ehcna.stages">Edit stages</a>' : '') + '</div>' +
@@ -1958,6 +1964,7 @@
       F.area('decisionToAssessNote', 'Note about the decision date'),
       F.date('draftDecisionDue', 'Decision on a draft plan was due'),
       F.date('finalDue', 'Final EHCP due'),
+      F.date('finalIssued', 'Final EHCP issued', { help: 'Stops the 20-week clock and the chase prompts.' }),
       F.num('weeksAllowed', 'Weeks allowed'),
       F.text('expectedOutcome', 'What the council now expects, and when'),
       F.check('exceptionApplied', 'A statutory exception has been applied', { keepFalse: true }),
